@@ -550,16 +550,20 @@ def launchd_plist_is_current() -> bool:
         # known-good definition rather than propagating the parse failure.
         return False
 
-    # PATH is captured from the invoking shell and legitimately varies, so it
-    # is excluded from the comparison; every other environment var must match.
-    # A structurally empty plist parses to None rather than {}, so normalize it
-    # to {} before the dict operations below.
-    if not isinstance(installed_data, dict):
-        installed_data = {}
-    installed_env = installed_data.get("EnvironmentVariables")
-    if isinstance(installed_env, dict):
-        installed_env = {k: v for k, v in installed_env.items() if k != "PATH"}
-        installed_data = {**installed_data, "EnvironmentVariables": installed_env}
+    # Compare the managed prefix, not the invoking shell's variable tail.
+    # Preserve the old Node prefix when the current managed prefix shrinks.
+    keep = len(service_path_prefix_entries())
+    node_prefix = str(_gw().get_hermes_home() / "tools" / "node-")
+    for data in (installed_data, generated_data):
+        if not isinstance(data, dict):
+            return False
+        env = data.get("EnvironmentVariables")
+        if isinstance(env, dict) and isinstance(env.get("PATH"), str):
+            entries = [part for part in env["PATH"].split(":") if part]
+            protected = keep
+            while protected < len(entries) and entries[protected].startswith(node_prefix):
+                protected += 1
+            env["PATH"] = entries[:protected]
 
     return installed_data == generated_data
 
