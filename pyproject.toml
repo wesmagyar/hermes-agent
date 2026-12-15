@@ -642,10 +642,10 @@ update-startup-files = [
 # single-authority for WHICH extra is supported WHERE.
 
 [tool.hermes.extras-platforms]
-# [matrix] stays Linux-only: platform policy is unchanged by moving the E2EE
-# closure out (the archived-libolm reason now sits on [matrix-e2ee] below).
-# Relaxing the [matrix] gate to win/darwin is a separate decision.
-matrix = "sys_platform == 'linux'"
+# [matrix] gate relaxed to darwin (Wes's Mac fallback lane, Dec 2026): core
+# mautrix/aiohttp deps install cleanly on darwin; only the E2EE closure
+# (python-olm) remains Linux-only, and it lives in [matrix-e2ee] below.
+matrix = "sys_platform == 'linux' or sys_platform == 'darwin'"
 # mautrix[encryption] → python-olm: linux-only wheels, no win/darwin build.
 matrix-e2ee = "sys_platform == 'linux'"
 # grpcio (via google-cloud-pubsub) has no win_arm64 wheel.
