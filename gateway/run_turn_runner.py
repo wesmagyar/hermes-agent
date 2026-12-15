@@ -383,6 +383,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         _resolve_reasoning = getattr(self._runner, "_show_reasoning_for_source", None)
         _reasoning_leads = bool(_resolve_reasoning(ctx.source)) if callable(_resolve_reasoning) else False
         want_stream_deltas = (not held and not ctx.scheduled_heartbeat and not _reasoning_leads
+                              and not getattr(ctx, "client_chat_delivery_suppressed", False)
                               and scfg.enabled_for(plat_streaming))
         # A finite (`-z`, `chat -q`) viewer prints only the terminal reply, like the classic quiet
         # CLI that never wired commentary. Commentary it cannot see must not be recorded as a
