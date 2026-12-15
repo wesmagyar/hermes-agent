@@ -807,6 +807,10 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
             # Nothing can render the question: say so, or the batch's blank answers read as
             # user inactivity (#112684).
             return UNDELIVERED_NO_SURFACE, False
+        if getattr(ctx, "client_chat_delivery_suppressed", False):
+            # This turn's replies are sealed to the console lane (client submission with chat
+            # delivery off): the card, like the answer, must not surface in the bound chat.
+            return UNDELIVERED_NO_SURFACE, False
         session_key = ctx.session_key or ""
         clarify_id = uuid.uuid4().hex[:10]
         choices = list(choices) if choices else None

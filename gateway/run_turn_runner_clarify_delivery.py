@@ -239,7 +239,8 @@ def clarify_context_sink(runner) -> Optional[Callable[..., None]]:
     def send(text: str, *, already_streamed: bool = False) -> None:
         adapter = ctx._status_adapter
         if (already_streamed or adapter is None or not str(text or "").strip() or not ctx._run_still_current()
-                or not automatic_notices_allowed(ctx.source)):
+                or not automatic_notices_allowed(ctx.source)
+                or getattr(ctx, "client_chat_delivery_suppressed", False)):
             return
         from gateway.run import _interim_metadata
         fut = runner._schedule(
