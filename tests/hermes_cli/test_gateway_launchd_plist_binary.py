@@ -11,6 +11,7 @@ structural (so a plistlib round-trip does not read as stale), and malformed
 input reports stale instead of raising.
 """
 import plistlib
+from pathlib import Path
 
 import pytest
 
@@ -21,7 +22,7 @@ from hermes_cli import gateway_launchd
 PLIST = {
     "Label": "ai.hermes.gateway",
     "ProgramArguments": ["/usr/local/bin/hermes", "gateway", "run"],
-    "EnvironmentVariables": {"HERMES_HOME": "/Users/tester/.hermes", "PYTHONUNBUFFERED": "1"},
+    "EnvironmentVariables": {"HERMES_HOME": "/Users/tester/.hermes", "PYTHONUNBUFFERED": "1", "PATH": "/managed/bin:/usr/bin"},
     "RunAtLoad": True,
 }
 
@@ -38,6 +39,15 @@ class _FakeGateway:
 
     def generate_launchd_plist(self) -> str:
         return self._generated_xml
+
+    def _build_service_path_dirs(self):
+        return ["/managed/bin"]
+
+    def _append_node_dir_for_service(self, entries):
+        pass
+
+    def get_hermes_home(self):
+        return Path("/Users/tester/.hermes")
 
 
 def _generated_xml(plist: dict) -> str:
@@ -87,6 +97,7 @@ def test_reordered_and_reindented_plist_is_current(install):
         "EnvironmentVariables": {
             "PYTHONUNBUFFERED": "1",
             "HERMES_HOME": "/Users/tester/.hermes",
+            "PATH": "/managed/bin:/usr/bin",
         },
         "ProgramArguments": ["/usr/local/bin/hermes", "gateway", "run"],
         "Label": "ai.hermes.gateway",
@@ -99,10 +110,27 @@ def test_path_env_var_is_exempt(install):
     """PATH is captured from the invoking shell and legitimately varies."""
     installed = {
         **PLIST,
-        "EnvironmentVariables": {**PLIST["EnvironmentVariables"], "PATH": "/opt/homebrew/bin"},
+        "EnvironmentVariables": {**PLIST["EnvironmentVariables"], "PATH": "/managed/bin:/opt/homebrew/bin"},
     }
     install(installed, PLIST, binary=True)
     assert gateway_launchd.launchd_plist_is_current() is True
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_changed_managed_path_is_stale(install, binary):
+    installed = {
+        **PLIST,
+        "EnvironmentVariables": {**PLIST["EnvironmentVariables"], "PATH": "/old/bin:/usr/bin"},
+    }
+    install(installed, PLIST, binary=binary)
+    assert gateway_launchd.launchd_plist_is_current() is False
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_missing_path_is_stale(install, binary):
+    installed = {**PLIST, "EnvironmentVariables": {"HERMES_HOME": "/Users/tester/.hermes", "PYTHONUNBUFFERED": "1"}}
+    install(installed, PLIST, binary=binary)
+    assert gateway_launchd.launchd_plist_is_current() is False
 
 
 def test_installed_and_generated_are_distinct_objects(install):
