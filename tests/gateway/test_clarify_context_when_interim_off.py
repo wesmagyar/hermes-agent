@@ -187,3 +187,49 @@ async def test_the_card_waits_only_for_what_is_left_of_the_explanation_budget(mo
     hung.set_result(SimpleNamespace(success=True))
 
     assert loop.time() - started < 0.5
+
+
+@pytest.mark.asyncio
+async def test_suppressed_client_turn_sends_no_prose(monkeypatch):
+    """A client submission with chat delivery sealed off must not get clarify prose in the bound chat."""
+    import gateway.run_turn_runner_clarify_delivery as delivery
+
+    sent: list = []
+
+    async def send(*args, **kwargs):
+        sent.append(args or kwargs)
+
+    monkeypatch.setattr("gateway.run_turn_progress.local_viewer_turn", lambda _r: False)
+    monkeypatch.setattr("gateway.bot_peer_notices.automatic_notices_allowed", lambda _s: True)
+    ctx = SimpleNamespace(
+        _status_adapter=SimpleNamespace(send=send),
+        client_chat_delivery_suppressed=True,
+        _run_still_current=lambda: True,
+        source=SimpleNamespace(platform="console", is_bot=False),
+    )
+    runner = SimpleNamespace(_ctx=ctx, _schedule=lambda *_a, **_kw: None)
+    sink = delivery.clarify_context_sink(runner)
+    sink("private prose the model wrote beside a clarify call")
+
+    assert sent == []
+
+
+def test_suppressed_client_turn_gets_no_clarify_card():
+    """The clarify card short-circuits as undelivered when the turn's chat delivery is sealed."""
+    from gateway.run_turn_runner import TurnRunner
+    from gateway.run_turn_runner_clarify_delivery import UNDELIVERED_NO_SURFACE
+
+    cards: list = []
+
+    async def send_clarify(**kwargs):
+        cards.append(kwargs)
+        return SimpleNamespace(success=True)
+
+    runner = SimpleNamespace(_ctx=SimpleNamespace(
+        _status_adapter=SimpleNamespace(send_clarify=send_clarify),
+        client_chat_delivery_suppressed=True))
+    outcome, answered = TurnRunner._ask_clarify_question(runner, "Where to?", ["a", "b"], None)
+
+    assert outcome == UNDELIVERED_NO_SURFACE
+    assert answered is False
+    assert cards == []
