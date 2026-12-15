@@ -160,6 +160,9 @@ def _hand_back_delivery_choice(event, adopter):
     """The turn decided how its reply goes out on the restored copy it ran (a Grok Voice hand-off
     the voice model already spoke: ``run_turn_persistence``); the waiting adapter sends from its
     own event, so that choice moves to it, or the answer posts to the text channel as well."""
+    for name in ('_hermes_client_submission', '_hermes_client_delivery_allowed'):
+        if hasattr(event, name):
+            setattr(adopter, name, getattr(event, name))
     if event.voice_reply_consumed:
         adopter.voice_reply_consumed = True
         adopter.voice_text_mirror = event.voice_text_mirror
@@ -350,6 +353,8 @@ async def _execute_claimed(authority, ref, row):
         if 'local_automation_v1' in row['payload']:
             from gateway.session_automation import restore_local_automation
             event = restore_local_automation(authority, ref, row)
+    from gateway.session_display import admission_submission
+    event._hermes_client_submission = bool(admission_submission(event))
     # The claim passed the admission gate, which refuses once a drain begins: a wake claimed here was
     # receipted before any drain and is never re-sent, so a drain starting now runs it rather than
     # answering it with the drain notice and settling it completed unrun (#138123, authority route).
@@ -567,7 +572,6 @@ async def deliver_response(adapter, event, session_key, response):
     nothing to send, or at least one send that succeeded)."""
     from gateway.platforms.base import _thread_metadata_for_event, _mark_notify_metadata
     from gateway.profile_scope_prefetch import prefetched_delivery_scopes
-    from gateway.display_config import client_input_delivery_allowed
     text, ttl = adapter._unwrap_ephemeral(response)
     if not text:
         return True
@@ -575,8 +579,8 @@ async def deliver_response(adapter, event, session_key, response):
     # is that console's conversation: posting the answer here would show it to everyone in the chat.
     # ``display.client_input_delivery: false`` keeps it on the submitting surface — the turn ran, and
     # the answer is persisted and displayed there.
-    if getattr(event, "_hermes_client_submission", False) and not client_input_delivery_allowed(
-            event.source):
+    if (getattr(event, "_hermes_client_submission", False)
+            and not getattr(event, "_hermes_client_delivery_allowed", False)):
         logger.info(
             "client-submitted turn: answer kept off the chat lane (display.client_input_delivery)")
         return True

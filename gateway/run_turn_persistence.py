@@ -799,6 +799,9 @@ class GatewayTurnPersistenceMixin:
         Returns the text for the adapter to send, or ``None`` when already delivered."""
         if diagnostic_wake_muted(event):
             return None
+        if (getattr(event, "_hermes_client_submission", False)
+                and not getattr(event, "_hermes_client_delivery_allowed", False)):
+            return None
         # Intentional silence is a delivery decision: the [SILENT] turn stays persisted (alternation).
         if _intentional_silence:
             logger.info("Suppressing intentional silence marker for session %s", session_entry.session_id)
