@@ -198,8 +198,11 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             # Stamped once here so the display and delivery gates downstream agree on it
             # (``display.client_input_delivery``).
             from gateway.session_display import admission_submission
-            event._hermes_client_submission = bool(admission_submission(event))
+            event._hermes_client_submission = bool(
+                getattr(event, "_hermes_client_submission", False) or admission_submission(event))
             _turn_channel_prompt, _turn_source = channel
+            event._hermes_client_delivery_allowed = await self._client_delivery_for_turn(
+                _turn_source, event._hermes_client_submission)
             agent_result = await self._run_agent(
                 message=message_text, context_prompt=prepared.context_prompt, history=history, source=_turn_source,
                 session_id=_run_start_session_id, session_key=session_key,
@@ -207,6 +210,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 inbound_message_id=str(event.message_id) if event.message_id else None,
                 channel_prompt=_turn_channel_prompt, moa_config=getattr(event, "_moa_config", None),
                 client_submission=event._hermes_client_submission,
+                client_delivery_allowed=event._hermes_client_delivery_allowed,
                 title_user_message=prepared.title_user_message,
                 persist_user_message=prepared.persist_user_message,
                 persist_user_timestamp=prepared.persist_user_timestamp,
@@ -230,6 +234,9 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                     event._reply_private = agent_result["queued_terminal_reply_private"]
                 if "queued_terminal_notification_category" in agent_result:
                     event.metadata["notification_category"] = agent_result["queued_terminal_notification_category"]
+                if "queued_terminal_client_submission" in agent_result:
+                    event._hermes_client_submission = agent_result["queued_terminal_client_submission"]
+                    event._hermes_client_delivery_allowed = agent_result["queued_terminal_client_delivery_allowed"]
                 if isinstance(agent_result.get("_notification_reply_muted"), bool):
                     event._notification_reply_muted = agent_result["_notification_reply_muted"]
 
@@ -282,6 +289,21 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         finally:
             # Restore session context variables to their pre-handler state
             self._clear_session_env(_session_env_tokens)
+
+    async def _client_delivery_for_turn(self, source, client_submission):
+        if not client_submission:
+            return True
+
+        def resolve():
+            from gateway.display_config import client_input_delivery_allowed
+            try:
+                with self._profile_scope_for_source(source):
+                    return client_input_delivery_allowed(source)
+            except Exception:
+                logger.warning("Unable to enter client delivery profile scope", exc_info=True)
+                return False
+
+        return await asyncio.to_thread(resolve)
 
     def _profile_scope_for_source(self, source: SessionSource):
         """``_profile_runtime_scope`` for ``source``'s profile when a secret scope is required.
@@ -782,6 +804,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
 
     def _run_agent_display_settings(
         self, source: SessionSource, *, client_submission: bool = False,
+        client_delivery_allowed: bool | None = None,
     ) -> GatewayRunner._RunAgentDisplay:
         """Resolve per-platform display, progress, status and streaming-surface settings for a turn."""
         from gateway.run import (
@@ -903,7 +926,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             needs_progress_queue=tool_progress_enabled or _thinking_enabled or _native_slack_task_cards,
             _generic_status_phrase=_generic_status_phrase,
         )
-        if client_submission and not client_input_delivery_allowed(source, user_config):
+        if client_submission and not (client_delivery_allowed if client_delivery_allowed is not None
+                                      else client_input_delivery_allowed(source)):
             # A chat-bound session driven from the operator's console: no tool chrome, no interim
             # prose, no live status in that chat. The final answer is withheld by ``deliver_response``
             # on the same setting; the turn itself runs and persists normally.
@@ -1678,6 +1702,15 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 await _clear_adapter.send_typing(source.chat_id, metadata=typing_metadata_for_turn(
                     _clear_adapter, source.chat_id, next_message_id, _status_thread_metadata))
 
+        from gateway.session_display import admission_submission
+        next_client_submission = bool(
+            pending_event is not None and (getattr(pending_event, "_hermes_client_submission", False)
+                                           or admission_submission(pending_event)))
+        if pending_event is None:
+            next_client_submission = turn_ctx.client_chat_delivery_suppressed
+        next_client_delivery_allowed = await self._client_delivery_for_turn(next_source, next_client_submission)
+        if pending_event is None and turn_ctx.client_chat_delivery_suppressed:
+            next_client_delivery_allowed = False
         _private = self._reply_is_private(_turn_event)  # ty: ignore[missing-attribute]  # GatewayRunner mixin
         if not await self._rotate_durable_active_turn(session_key, _private, source, _turn_event, pending):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
             return result
@@ -1704,6 +1737,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                     run_generation=run_generation, _interrupt_depth=_interrupt_depth + 1,
                     event_message_id=next_message_id, inbound_message_id=next_inbound_id,
                     channel_prompt=next_channel_prompt, message_type=next_message_type,
+                    client_submission=next_client_submission, client_delivery_allowed=next_client_delivery_allowed,
                     persist_user_message=next_persist_message, persist_user_display_kind=next_display_kind,
                     reply_expected=next_reply_expected, persist_user_display_metadata={
                         **display_metadata_for_event(pending_event),
@@ -1733,6 +1767,8 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 "queued_terminal_display_kind": next_display_kind,
                 "queued_terminal_reply_expected": next_reply_expected,
                 "queued_terminal_source": next_source, "queued_terminal_reply_private": _private,
+                "queued_terminal_client_submission": next_client_submission,
+                "queued_terminal_client_delivery_allowed": next_client_delivery_allowed,
                 "queued_terminal_notification_category": (
                     (pending_event.metadata or {}).get("notification_category", "result")
                     if pending_event is not None and pending_event.internal else "result"),
@@ -1986,15 +2022,15 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         reply_expected: Optional[bool] = None,
         scheduled_heartbeat: bool = False,
         client_submission: bool = False,
+        client_delivery_allowed: bool | None = None,
         title_user_message: Optional[str] = None,
     ) -> dict[str, Any]:
         """Run the agent; returns the full run_conversation result dict.
 
         Keys: "final_response", "messages", "api_calls", "completed"."""
-        from gateway.display_config import client_input_delivery_allowed
-        client_chat_delivery_suppressed = (
-            client_submission and not client_input_delivery_allowed(source)
-        )
+        if client_submission and client_delivery_allowed is None:
+            client_delivery_allowed = await self._client_delivery_for_turn(source, True)
+        client_chat_delivery_suppressed = client_submission and not client_delivery_allowed
         if self._get_proxy_url():
             result = await self._run_agent_via_proxy(
                 message=message, context_prompt=context_prompt, history=history, source=source,
@@ -2014,6 +2050,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
 
         disp = await asyncio.to_thread(
             self._run_agent_display_settings, source, client_submission=client_submission,
+            client_delivery_allowed=client_delivery_allowed,
         )  # auth lock + config I/O; scope rides the copied context
         if scheduled_heartbeat:
             # A heartbeat is proactive work: tool chrome, drafts, thinking and periodic

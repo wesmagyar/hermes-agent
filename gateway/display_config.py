@@ -285,17 +285,17 @@ def client_input_delivery_allowed(source: Any, user_config: dict[str, Any] | Non
     operator's conversation to everyone in that chat. ``display.client_input_delivery: false``
     (globally or for that platform) keeps the answer on the submitting surface; the turn still runs,
     persists, and displays there. A surface that is not a chat lane (CLI/TUI, the API server, a
-    webhook) always delivers: there the client *is* the reader. Unresolvable config fails open — never
-    swallow a reply on a config hiccup.
+    webhook) always delivers: there the client *is* the reader. Unresolvable chat config fails closed.
     """
     try:
-        from gateway.run import _load_gateway_config, _platform_config_key
+        from gateway.run import _gateway_config_home, _platform_config_key
         platform_key = _platform_config_key(source.platform)
         if platform_key in _NON_CHAT_DELIVERY_KEYS:
             return True
-        return bool(resolve_display_setting(
-            user_config if user_config is not None else _load_gateway_config(),
-            platform_key, "client_input_delivery", True))
+        if user_config is None:
+            from hermes_cli.config_effective import load_user_config_effective
+            user_config = load_user_config_effective(_gateway_config_home() / 'config.yaml', fail_closed=True)
+        return bool(resolve_display_setting(user_config, platform_key, "client_input_delivery", True))
     except Exception:
-        logger.debug("client_input_delivery resolution failed; delivering", exc_info=True)
-        return True
+        logger.warning("client_input_delivery resolution failed; withholding chat delivery", exc_info=True)
+        return False

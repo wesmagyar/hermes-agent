@@ -4268,6 +4268,9 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             await self._run_processing_hook("on_processing_start", event)
             event._turn_marker_handoff = self.gateway_runner is not None  # it can release the marker
             response = await handler(event)
+            if (getattr(event, "_hermes_client_submission", False)
+                    and not getattr(event, "_hermes_client_delivery_allowed", False)):
+                response = None
             generation = getattr(interrupt_event, "_hermes_run_generation", None)
             # A muted diagnostic wake ran for the session; its reply is not presented. The
             # policy read binds the routed profile; delivery itself stays in the launch scope.
