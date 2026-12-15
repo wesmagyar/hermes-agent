@@ -240,6 +240,12 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
                 if isinstance(agent_result.get("_notification_reply_muted"), bool):
                     event._notification_reply_muted = agent_result["_notification_reply_muted"]
 
+            # A pre-dispatch rewrite may leave the adapter holding the original event.
+            original = getattr(event, "_rewritten_from", None)
+            if original is not None:
+                from gateway.session_ingress import _hand_back_delivery_choice
+                _hand_back_delivery_choice(event, original)
+
             await self._hmwa_stop_typing_for_turn(event, source)
 
             if not self._is_session_run_current(_quick_key, run_generation):
@@ -1521,7 +1527,7 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
         self, turn_ctx: TurnContext, adapter: Any, response: Any, result: Any, stream_task: Any,
     ) -> None:
         """Deliver the first response before a queued follow-up runs, unless streaming already did."""
-        if turn_ctx.mute_notification_reply or turn_ctx.client_chat_delivery_suppressed:
+        if turn_ctx.mute_notification_reply or getattr(turn_ctx, "client_chat_delivery_suppressed", False):
             return
         session_key = turn_ctx.session_key
         _sc = turn_ctx.stream_consumer_holder[0]
@@ -1707,9 +1713,9 @@ class GatewayTurnMixin(GatewayBackgroundMixin, GatewayTurnPrepareMixin, GatewayT
             pending_event is not None and (getattr(pending_event, "_hermes_client_submission", False)
                                            or admission_submission(pending_event)))
         if pending_event is None:
-            next_client_submission = turn_ctx.client_chat_delivery_suppressed
+            next_client_submission = getattr(turn_ctx, "client_chat_delivery_suppressed", False)
         next_client_delivery_allowed = await self._client_delivery_for_turn(next_source, next_client_submission)
-        if pending_event is None and turn_ctx.client_chat_delivery_suppressed:
+        if pending_event is None and getattr(turn_ctx, "client_chat_delivery_suppressed", False):
             next_client_delivery_allowed = False
         _private = self._reply_is_private(_turn_event)  # ty: ignore[missing-attribute]  # GatewayRunner mixin
         if not await self._rotate_durable_active_turn(session_key, _private, source, _turn_event, pending):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
